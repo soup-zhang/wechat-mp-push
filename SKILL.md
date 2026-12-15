@@ -22,7 +22,8 @@ uv run scripts/push.py "/path/article.html" --preview "/path/article.preview.htm
 ## 配置与推送
 
 - 用户要求验证公众号连接时运行 `uv run scripts/push.py --check-auth`。这会联网申请凭证，不验证全部业务权限。
-- 缺凭证时，指导用户在本机复制 `.env.example` 为 `.env`，填写 `WECHAT_APPID` 和 `WECHAT_APPSECRET`，或设置成对环境变量。不要读取、展示或索要明文密钥。用户指定账号配置文件时，验证和推送均传同一个 `--env-file`，只用该文件。
+- 缺凭证时，指引用户用管理员或已绑定开发者的微信扫码登录[微信开发者平台](https://developers.weixin.qq.com/platform/)，进入「我的业务与服务 → 公众号/服务号 → 目标账号 → 基础信息」。上方账号资料有 AppID，往下滚到「开发信息」找到 API IP 白名单上方的 AppSecret。已启用的密钥先找管理员确认，重置会使旧密钥失效。
+- 指导用户在本机复制 `.env.example` 为 `.env`，分别填写 `WECHAT_APPID` 和 `WECHAT_APPSECRET`，或设置成对环境变量。不要读取、展示或索要明文密钥。用户指定账号配置文件时，验证和推送均传同一个 `--env-file`，只用该文件。
 - 仅在用户要求上传到公众号时执行下列操作。沿用检查时的文章参数，移除 `--preview` 及其路径。每次会上传素材并创建新草稿。
 
 ```sh

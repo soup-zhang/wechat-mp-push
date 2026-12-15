@@ -32,7 +32,26 @@ Windows PowerShell 可用 `py -3.11 -m venv .venv` 创建环境，用 `.venv\Scr
 
 ## 2. 配置公众号并验证
 
-在[微信开发者平台](https://developers.weixin.qq.com/)找到目标公众号的 AppID 和 AppSecret，检查素材及草稿接口权限，把运行脚本的公网出口 IP 加入接口 IP 白名单。
+### 从哪里获取 AppID 和 AppSecret
+
+> **公众号的 AppID 和 AppSecret 在[微信开发者平台](https://developers.weixin.qq.com/platform/)获取。** 自 2025 年 12 月 1 日起，微信公众平台「设置与开发 → 开发接口管理」已迁移。如果在公众号后台看到「开发管理模块迁移通知」，点击通知中的蓝色「微信开发者平台」链接即可前往。
+
+1. 用公众号管理员或已绑定开发者的微信扫码登录。
+2. 点击顶部 **我的业务与服务**（或「我的业务」），选择 **公众号** 或 **服务号**，打开目标账号的 **基础信息**。
+3. 页面上方的账号资料里有 **AppID**。往下滚到 **开发信息**，找到 **AppSecret** 这一行，就在「API IP 白名单」上方。也可以按 `⌘ F` 或 `Ctrl F` 搜索 `AppSecret`，无需寻找单独的「开发密钥」菜单。[查看微信官方截图](https://developers.weixin.qq.com/doc/oplatform/developers/product/subscription_service/appid.html)
+
+**列表里没有目标公众号？** 请核对扫码的微信号。仅有运营权限时，可请管理员在「成员管理」中将你添加为开发者。[微信成员权限说明](https://developers.weixin.qq.com/doc/oplatform/developers/product/subscription_service/member.html)
+
+| 环境变量 | 在页面上获取的值 |
+| --- | --- |
+| `WECHAT_APPID` | 复制 **AppID（开发者 ID）**。不要填公众号原始 ID 或微信号。 |
+| `WECHAT_APPSECRET` | 填写 **AppSecret（开发者密钥）**。首次使用时点击「启用」，按提示完成验证，立即复制并妥善保存生成的密钥。 |
+
+**已启用但看不到 AppSecret？** 微信不会再次显示旧密钥。先向管理员确认是否已有安全保存的副本。确实遗失时再考虑重置，**重置会使旧密钥失效**，需要同步更新使用它的其他系统。[微信官方重置说明](https://developers.weixin.qq.com/doc/oplatform/developers/dev/appid.html)
+
+在同一账号的 **基础信息 → 开发信息 → API IP 白名单** 中，添加运行脚本时使用的公网出口 IP。遇到 `40164` 时，按[微信白名单说明](https://developers.weixin.qq.com/doc/oplatform/developers/basic_func/ip_whitelist.html)核对实际出口 IP。
+
+### 在本机填写并验证
 
 复制 [`.env.example`](.env.example) 为同目录下的 `.env`，用本地编辑器在等号后填写这两项。请勿把密钥发给 Agent、写进命令行或提交到 GitHub。
 
