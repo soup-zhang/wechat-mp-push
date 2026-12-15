@@ -1,0 +1,4 @@
+interface:
+  display_name: "公众号草稿推送"
+  short_description: "将本地排版文章推送至微信公众号草稿箱，自动上传图片和视频"
+  default_prompt: "用 $wechat-mp-push 把这篇排好版的文章和本地素材上传到微信公众号草稿箱。"
