@@ -30,6 +30,11 @@ uv run scripts/push.py "/path/article.html" --preview "/path/article.preview.htm
 uv run scripts/push.py "/path/article.html" --push
 ```
 
-报告草稿 media_id、素材数量和关键警告，提醒在后台做手机预览。视频是素材下载链接，可能过期或被过滤。需要原生播放时在编辑器中从素材库插入。除非用户需要，避免在聊天中展开带签名的地址。
+## 视频与核验
+
+- 保留原文各个 `<video>` 的位置和顺序。复用素材用 `<video data-media-id="永久素材ID" src="本地原视频.mp4"></video>`，不同视频要对应正确的 ID。可省略 `src`。不要把下载地址作为正文链接，也不要手写 iframe。
+- 脚本在清洗后用微信的 `vid` 生成播放器。微信未返回视频封面时自动抽帧并上传。无本地 MP4 时会尝试从微信素材地址下载。抽帧失败时补上对应的本地 `src`，保留 `data-media-id`。文章封面用 `--cover` 单独指定。
+- 报告 `draft_media_id`、新上传和复用数量，以及 `videos_verified / videos_embedded`。核对 `status` 和警告。回读不符或失败时，说明哪些播放器未确认，保留已有草稿。避免展示带签名的地址。
+- 回读成功仅说明播放器及 ID 已保留。手机播放仍待验证，请用户在微信手机预览中逐个点播，未实测前不要宣称已经能播放。
 
 出错时说明失败环节、错误码和修复办法。保留可复用的封面和视频 ID。若创建结果不明，先核对草稿箱。已返回草稿 ID 时即使回读失败也不要重推。不要自动重试写操作。

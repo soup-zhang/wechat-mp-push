@@ -1,6 +1,7 @@
 """Minimal WeChat Official Account client. Never expose request URLs or raw errors."""
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -99,7 +100,7 @@ class WeChat:
             reason = ERRORS.get(code, "请按错误码在微信开发者文档中查询原因")
             raise ValueError(f"{step}失败（微信错误码 {code}），{reason}")
         expected = list if required == "news_item" else str
-        if not result.get(required) or not isinstance(result[required], expected):
+        if required and (not result.get(required) or not isinstance(result[required], expected)):
             raise ValueError(f"{step}失败，微信未返回 {required}")
         return result
 
@@ -113,16 +114,27 @@ class WeChat:
 
     def video(self, asset):
         media_id = asset.media_id
+        uploaded = {}
         if not media_id:
             description = {"title": asset.title, "introduction": asset.title}
-            result = self.post("上传视频", "material/add_material", "media_id", kind="video",
-                               files={"media": ("video.mp4", asset.data, "video/mp4")},
-                               data={"description": json.dumps(description, ensure_ascii=False)})
-            media_id = result["media_id"]
+            uploaded = self.post("上传视频", "material/add_material", "media_id", kind="video",
+                                 files={"media": ("video.mp4", asset.data, "video/mp4")},
+                                 data={"description": json.dumps(description, ensure_ascii=False)})
+            media_id = uploaded["media_id"]
         try:
-            result = self.post("查询视频", "material/get_material", "down_url",
+            result = self.post("查询视频", "material/get_material", None,
                                payload={"media_id": media_id})
-            return media_id, check_url(result["down_url"], "微信视频")
+            # Some accounts expose extra fields which the public API does not guarantee.
+            info = {k: result.get(k) or uploaded.get(k) or ""
+                    for k in ("vid", "cover_url", "down_url", "width", "height")}
+            if not isinstance(info["vid"], str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", info["vid"]):
+                raise ValueError("微信未返回有效的播放 ID（vid），可能仍在转码，已停止创建草稿")
+            for key in ("cover_url", "down_url"):
+                if info[key]:
+                    if not isinstance(info[key], str):
+                        raise ValueError(f"微信返回的 {key} 格式异常")
+                    info[key] = check_url(info[key], "微信视频素材")
+            return {"media_id": media_id, **info}
         except ValueError as error:
             raise ValueError(f'{error}。已有视频素材 {media_id}，稍后可用 '
                              f'<video data-media-id="{media_id}"></video> 重试查询') from None

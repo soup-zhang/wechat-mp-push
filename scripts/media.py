@@ -3,6 +3,8 @@ import base64
 import io
 import ipaddress
 import socket
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -21,14 +23,13 @@ class Asset:
     ext: str
     title: str = ""
     media_id: str = ""
+    size: tuple[int, int] | None = None
 
     @property
     def mime(self):
         return {"jpg": "image/jpeg", "png": "image/png", "mp4": "video/mp4"}[self.ext]
 
     def preview(self):
-        if self.media_id:
-            return "#wechat-video"
         return f"data:{self.mime};base64," + base64.b64encode(self.data).decode()
 
 
@@ -95,6 +96,41 @@ def load(src, remote, video=False):
                   or b"moov" not in data or b"mdat" not in data or b"vide" not in data):
         raise ValueError("视频需要有效的 MP4 文件，请检查格式或重新导出")
     return data
+
+
+def video_frame(asset, down_url, warnings):
+    """Decode a display-oriented frame, including for MP4s with trailing metadata."""
+    data = asset.data
+    if not data:
+        host = urlsplit(down_url).hostname or ""
+        if not host.endswith((".qpic.cn", ".qq.com", ".weixin.com", ".wechat.com", ".gtimg.com")):
+            raise ValueError("缺少可下载的微信视频，请在保留 data-media-id 的同时用 src 指定本地 MP4")
+        # Only fetch a URL returned by the authenticated material API, never article HTML.
+        data = load(urlsplit(down_url)._replace(scheme="https").geturl(), True, video=True)
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        ffmpeg = get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        ffmpeg = "ffmpeg"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "video.mp4"
+            path.write_bytes(data)
+            frame = subprocess.run([
+                ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+                "-f", "mov", "-i", str(path), "-map", "0:V:0", "-frames:v", "1",
+                "-vf", "scale='min(iw,1280)':'min(ih,1280)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "pipe:1",
+            ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True).stdout
+    except FileNotFoundError:
+        raise ValueError("无法抽帧，请安装 imageio-ffmpeg 或系统 FFmpeg") from None
+    except (subprocess.SubprocessError, OSError):
+        raise ValueError("视频抽帧失败，请检查 MP4 是否可播放或重新导出") from None
+    if not frame:
+        raise ValueError("视频没有可解码的画面，请检查 MP4 视频轨道")
+    poster = image(frame, warnings)
+    with Image.open(io.BytesIO(frame)) as im:
+        return poster, im.size
 
 
 def image(data, warn):

@@ -24,6 +24,20 @@ TAGS = set("section p span h1 h2 h3 h4 h5 h6 blockquote ol ul li hr br pre code 
            "col figure figcaption dl dt dd ruby rt rp abbr cite q kbd".split())
 
 
+def player(info):
+    """Generate only from resolved WeChat metadata after sanitizing the input."""
+    width, height = info["width"], info["height"]
+    vid = html.escape(info["vid"], quote=True)
+    cover = html.escape(info["cover_url"], quote=True)
+    return (
+        f'<iframe class="video_iframe rich_pages" data-vidtype="2" data-mpvid="{vid}" '
+        f'data-cover="{cover}" data-ratio="{width / height:.8f}" data-w="{width}" '
+        f'data-src="https://mp.weixin.qq.com/mp/readtemplate?t=pages/video_player_tmpl'
+        f'&amp;action=mpvideo&amp;auto=0&amp;vid={vid}" allowfullscreen="" frameborder="0" '
+        f'style="display:block;width:100%;height:auto;aspect-ratio:{width}/{height}"></iframe>'
+    )
+
+
 def css_urls(value, replace):
     """Walk CSS tokens so quoted filenames and multiple background layers work."""
     tokens = tinycss2.parse_component_value_list(value)
@@ -88,6 +102,7 @@ class Article:
         self.remote = args.allow_remote
         self.warnings = set()
         self.assets = {}
+        self.video_slots = []
         self.keys = {}
         self.first = None
         source = path.read_text("utf-8-sig")
@@ -151,13 +166,13 @@ class Article:
         parsed = urlsplit(src)
         if not title and parsed.hostname in ("mmbiz.qpic.cn", "mmbiz.qlogo.cn"):
             return check_url("https:" + src if src.startswith("//") else src, "微信图片")
-        if not media_id and not parsed.scheme and not parsed.netloc:
+        if src and not parsed.scheme and not parsed.netloc:
             src = local_path(src, self.base, self.root)
         key = (bool(title), media_id, "" if media_id else src)
         if key not in self.keys:
             try:
                 if title:
-                    data = b"" if media_id else load(src, self.remote, video=True)
+                    data = load(src, self.remote, video=True) if src else b""
                     asset = Asset(data, "mp4", title[:32], media_id)
                 else:
                     asset = self.picture(src)
@@ -178,12 +193,11 @@ class Article:
                         or urlsplit(s["src"]).path.lower().endswith(".mp4")), None)
             src = tag.get("src") or (mp4 or tag.source or {}).get("src", "")
             title = tag.get("title", "").strip() or self.fields["title"]
-            marker = self.register(src, title, tag.get("data-media-id", ""))
-            tag.clear()
-            tag.name = "a"
-            tag["href"] = marker
-            tag.string = "查看视频 · " + title
-            self.warnings.add("视频使用微信素材下载链接，可能失效或被过滤，发布前请在后台预览并按需插入原生视频")
+            marker = self.register(src, title, tag.get("data-media-id", "").strip())
+            if all(re.fullmatch(r"[1-9]\d{0,4}", tag.get(k, "")) for k in ("width", "height")):
+                self.assets[marker].size = (int(tag["width"]), int(tag["height"]))
+            self.video_slots.append(marker)
+            tag.replace_with(marker)
         for tag in body.select("source, style, meta, link, title, input, button"):
             tag.decompose()
         for tag in [body, *body.find_all(True)]:
@@ -204,7 +218,7 @@ class Article:
                     style += ";max-width:100%"
             if tag.name == "a":
                 href = tag.get("href", "")
-                if href in self.assets or href.startswith("#"):
+                if href.startswith("#"):
                     attrs["href"] = href
                 elif href.startswith(("https://", "http://")):
                     attrs["href"] = check_url(href, "超链接")
@@ -218,10 +232,20 @@ class Article:
                 attrs["style"] = tinycss2.serialize(css_urls(style, self.register)).strip(" ;")
             tag.attrs = attrs
 
-    def render(self, urls, preview=False):
+    def render(self, urls, videos=None, preview=False):
         content = self.template
         for marker, url in urls.items():
             content = content.replace(marker, html.escape(url, quote=True))
+        for marker in dict.fromkeys(self.video_slots):
+            if preview:
+                asset = self.assets[marker]
+                embed = (f'<video controls style="width:100%" src="{asset.preview()}"></video>'
+                         if asset.data else f'<p>微信视频素材 · {html.escape(asset.title)}</p>')
+            elif videos is not None:
+                embed = player(videos[marker])
+            else:
+                continue  # Length preflight before resolving media.
+            content = content.replace(marker, embed)
         if not preview and (len(content) >= 20000 or len(content.encode()) >= MB):
             raise ValueError(f"转换后正文共 {len(content)} 字符，须少于 2 万字符和 1 MB，请精简文字或重复样式")
         return content

@@ -77,7 +77,7 @@ uv run scripts/push.py "文章.html" --cover "封面.png"
 uv run scripts/push.py "文章.html" --cover "封面.png" --push
 ```
 
-成功后会返回草稿 ID、封面 ID、图片 URL、视频 ID 和下载地址。**每次推送都会新建草稿**，封面和视频占用永久素材配额。创建超时先检查草稿箱。已获得草稿 ID 时，即使回读失败也不要重推。发布前请在公众号后台做手机预览。
+创建后会返回草稿 ID、封面 ID、图片地址和视频核验结果。**每次推送都会新建草稿**，新上传的封面和视频占用永久素材配额。创建超时先检查草稿箱。已获得草稿 ID 时，即使回读失败也不要自动重推。
 
 ## 文章与素材
 
@@ -100,7 +100,28 @@ uv run scripts/push.py "文章.html" --cover "封面.png" --push
 | 视频 | MP4 最大 10 MB，支持 video 和嵌套 source。复用已有素材可写 `<video data-media-id="已有素材ID"></video>` |
 | 其他目录与网络 | 默认只读取文章目录内的引用。共享素材用 `--asset-root` 指定最小公共目录。公网 HTTPS 直链需加 `--allow-remote`，预检也会下载，不跟随跳转，不加载远程样式表 |
 
-**视频限制**　微信提供的 `down_url` 是下载地址，脚本会插入文字链接。链接可能失效或被过滤，需要文内播放时，请在草稿编辑器中用素材库视频替换文字链接。
+### 嵌入视频和复用已有素材
+
+在正文需要播放的位置写 `<video>`。每个标签对应一个播放器，多个视频按原文顺序插入。输入文件里的 iframe 会被清除。脚本在清洗完成后用微信返回的 `vid` 生成微信播放器。
+
+```html
+<video src="横屏演示.mp4" title="新视频"></video>
+<video data-media-id="已有素材ID" src="原视频.mp4"></video>
+<video data-media-id="另一个已有素材ID" width="1080" height="1920"></video>
+```
+
+- **复用视频**　填写同一公众号的永久视频 `media_id` 即可跳过视频上传。建议保留对应的本地 `src` 供抽帧。文章封面可独立用 `--cover` 更换。
+- **视频封面**　优先使用微信返回的 `cover_url`。缺失时自动用 FFmpeg 从 MP4 抽帧并上传为正文图片。没有本地文件时，推送过程中会尝试从微信返回的腾讯域名下载素材。下载失败时，请补上本地 `src` 并保留 `data-media-id`。抽帧可识别横竖屏，已有封面但缺少尺寸时可填写视频像素宽高。
+- **安装**　`uv run` 会自动安装抽帧依赖。使用旧版虚拟环境的用户请重新执行 `python -m pip install -r requirements.txt`。
+- **接口限制**　微信[获取永久素材文档](https://developers.weixin.qq.com/doc/service/api/material/permanent/api_getmaterial.html)将 `down_url` 定义为下载地址。脚本不会将它插入正文。官方文档未保证返回 `vid` 或保留播放器。缺少有效 `vid` 时停止创建草稿，并提示已取得的素材 ID。
+
+### 如何判断视频是否可用
+
+1. 核对 `videos_uploaded`（新上传）和 `videos_reused`（复用）。同一个素材多次出现只处理一次。复用三个已有视频时预期为 0 和 3。
+2. 比较 `videos_embedded`（正文插入次数）和 `videos_verified`（通过 [draft/get](https://developers.weixin.qq.com/doc/service/api/draftbox/draftmanage/api_getdraft.html) 回读匹配的播放器次数）。`status=needs_review` 表示素材、播放器或顺序有变化，`unverified` 表示回读失败。请按 `draft_media_id` 检查已有草稿。
+3. **用手机微信逐个点播**。即使 `status=success`，也只表示草稿回读检查通过。含视频时 `mobile_playback=pending`，实际播放需在公众号后台发送预览到手机确认。
+
+脚本调用方请注意，`images` 为上传的正文图片数量，地址列表移至 `image_urls`。原草稿 ID 字段 `media_id` 仍可使用。视频素材信息见 `videos`。
 
 仅处理可信文章。预览包含原文和素材，运行输出可能包含带签名的地址，请勿公开。
 
@@ -112,7 +133,7 @@ uv run scripts/push.py "文章.html" --cover "封面.png" --push
 | 40164 | 核对实际出口 IP，使用代理或切换网络后可能变化 |
 | 40013、40125、40001 | 核对同一公众号的 AppID 和 AppSecret，再执行 `--check-auth` |
 | 48001 | 核对当前账号的接口权限 |
-| 视频已上传但未获得链接 | 保留返回的素材 ID，稍后用 `data-media-id` 查询，避免重复上传 |
+| 视频缺少 vid 或抽帧失败 | 保留素材 ID，检查视频转码状态或补充本地 MP4，避免重复上传 |
 
 全部参数见 `uv run scripts/push.py --help`。运行离线测试可用 `uv run --no-project --python ">=3.11.5" --with-requirements requirements.txt python -m unittest discover -s tests`。
 

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -14,6 +15,7 @@ from unittest.mock import patch
 import requests
 from bs4 import BeautifulSoup
 from PIL import Image
+from imageio_ffmpeg import get_ffmpeg_exe
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -182,38 +184,54 @@ class TestPush(unittest.TestCase):
                              base64.b64encode(self.png).decode() + '">')
         self.assertEqual(self.run_cli()["images"], 1)
 
+    def make_video(self, size="320x180"):
+        path = self.dir / "demo.mp4"
+        subprocess.run([get_ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi",
+                        "-i", "color=c=blue:size=" + size, "-frames:v", "3",
+                        "-c:v", "mpeg4", str(path)], check=True)
+        return path.read_bytes()
+
     def test_full_request_and_filtered_video(self):
         os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
-        (self.dir / "demo.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom" + b"moovvide" + b"mdat....")
+        self.make_video()
         self.file.write_text('''<title>中文标题</title><meta name="author" content="姓名">
             <img src="图.png"><img src="图.png">
             <video title="演示"><source src="unused.webm"><source src="demo.mp4"></video>''', encoding="utf8")
         pic = "https://mmbiz.qpic.cn/test?x=1&y=2"
         video = "https://video.example.org/file?a=b&c=d"
         self.post.side_effect = map(response, [
-            {"access_token": "test-only"}, {"media_id": "video"}, {"down_url": video}, {"url": pic},
+            {"access_token": "test-only"}, {"media_id": "video"}, {"down_url": video, "vid": "apiv_demo"},
+            {"url": "https://mmbiz.qpic.cn/poster"}, {"url": pic},
             {"media_id": "cover"}, {"media_id": "draft"},
             {"news_item": [{"content": f'<img src="{pic}"><p>{video}</p>'}]},
         ])
         result = self.run_cli("--push")
         self.assertEqual(result["media_id"], "draft")
         self.assertEqual(result["videos"][0]["down_url"], video)
-        self.assertTrue(any("原视频链接" in w for w in result["warnings"]))
+        self.assertEqual(result["status"], "needs_review")
+        self.assertEqual(result["videos_uploaded"], 1)
+        self.assertEqual(result["videos_embedded"], 1)
+        self.assertEqual(result["videos_verified"], 0)
+        self.assertTrue(any("apiv_demo" in w for w in result["warnings"]))
         calls = self.post.call_args_list
         self.assertEqual([c.args[0].split("cgi-bin/")[1] for c in calls], [
             "stable_token", "material/add_material", "material/get_material",
-            "media/uploadimg", "material/add_material", "draft/add", "draft/get"])
+            "media/uploadimg", "media/uploadimg", "material/add_material", "draft/add", "draft/get"])
         self.assertEqual(calls[1].kwargs["params"]["type"], "video")
         self.assertEqual(json.loads(calls[1].kwargs["data"]["description"])["title"], "演示")
-        self.assertEqual(calls[4].kwargs["params"]["type"], "image")
-        data = calls[5].kwargs["data"]
+        self.assertEqual(calls[5].kwargs["params"]["type"], "image")
+        data = calls[6].kwargs["data"]
         self.assertIn("中文标题".encode(), data)
         article = json.loads(data)["articles"][0]
         self.assertEqual(article["thumb_media_id"], "cover")
         self.assertEqual(article["author"], "姓名")
         doc = BeautifulSoup(article["content"], "html.parser")
         self.assertEqual([img["src"] for img in doc.select("img")], [pic, pic])
-        self.assertEqual(doc.a["href"], video)
+        self.assertIsNone(doc.a)
+        self.assertNotIn(video, article["content"])
+        self.assertEqual(doc.iframe["data-mpvid"], "apiv_demo")
+        self.assertEqual(doc.iframe["data-cover"], "https://mmbiz.qpic.cn/poster")
+        self.assertIn("action=mpvideo&auto=0&vid=apiv_demo", doc.iframe["data-src"])
         self.assertNotIn("test-only", str(doc))
 
     def test_serialized_media_requests(self):
@@ -221,11 +239,11 @@ class TestPush(unittest.TestCase):
         with patch("requests.post", requests.api.post), patch("requests.Session.send") as send:
             send.side_effect = map(response, [
                 {"access_token": "temporary"}, {"url": "https://mmbiz.qpic.cn/photo"},
-                {"media_id": "video-id"}, {"down_url": "https://example.org/video"},
+                {"media_id": "video-id", "vid": "apiv_upload"}, {"down_url": "https://example.org/video"},
             ])
             client = WeChat("test-id", "test-only")
             client.image(Asset(self.png, "png"))
-            client.video(Asset(b"sample-video", "mp4", "短片"))
+            self.assertEqual(client.video(Asset(b"sample-video", "mp4", "短片"))["vid"], "apiv_upload")
         auth, photo, video, lookup = [call.args[0] for call in send.call_args_list]
         self.assertEqual(auth.url, "https://api.weixin.qq.com/cgi-bin/stable_token")
         self.assertFalse(json.loads(auth.body)["force_refresh"])
@@ -250,10 +268,12 @@ class TestPush(unittest.TestCase):
         os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
         self.file.write_text('<h1>T</h1><video data-media-id="existing"></video>')
         self.post.side_effect = [response({"access_token": "test-only"}),
-                                 response({"down_url": "https://example.org/video"}),
+                                 response({"vid": "apiv_a", "cover_url": "https://mmbiz.qpic.cn/1"}),
                                  response({"media_id": "saved"}), requests.Timeout()]
         result = self.run_cli("--push", "--cover-id", "existing-cover")
         self.assertEqual(result["media_id"], "saved")
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["videos_verified"], 0)
         self.assertTrue(any("无需重复推送" in w for w in result["warnings"]))
         self.assertEqual(self.post.call_count, 4)
 
@@ -291,7 +311,106 @@ class TestPush(unittest.TestCase):
     def test_video_pending(self):
         os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
         self.file.write_text('<h1>T</h1><video data-media-id="existing"></video>')
-        self.post.side_effect = [response({"access_token": "test-only"}), response({"down_url": ""})]
-        with self.assertRaisesRegex(ValueError, "down_url.*existing"):
+        self.post.side_effect = [response({"access_token": "test-only"}), response({"down_url": "https://example.org/file"})]
+        with self.assertRaisesRegex(ValueError, "vid.*existing"):
             self.run_cli("--push", "--cover-id", "existing-cover")
         self.assertEqual(self.post.call_count, 2)
+
+    def test_three_existing_videos_missing_covers(self):
+        os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
+        self.file.write_text('<h1>示例</h1><iframe src="https://example.org"></iframe>' + "".join(
+            f'<p>段落{i}</p><video data-media-id="old{i}"></video>' for i in range(3)), encoding="utf8")
+        sizes = [(320, 180), (180, 320), (240, 240)]
+        clips = [self.make_video(f"{w}x{h}") for w, h in sizes]
+        posters = []
+        saved = []
+
+        def api(url, **opts):
+            if url.endswith("/stable_token"):
+                return response({"access_token": "test-only"})
+            if url.endswith("/get_material"):
+                media_id = json.loads(opts["data"])["media_id"]
+                return response({"vid": f"apiv_{media_id}", "cover_url": "",
+                                 "down_url": f"http://mpvideo.qpic.cn/{media_id}?sig=temporary"})
+            if url.endswith("/uploadimg"):
+                with Image.open(io.BytesIO(opts["files"]["media"][1])) as poster:
+                    posters.append(poster.size)
+                return response({"url": f"https://mmbiz.qpic.cn/{len(posters)}?a=1&b=2"})
+            if url.endswith("/draft/add"):
+                saved.append(json.loads(opts["data"])["articles"][0]["content"])
+                return response({"media_id": "saved-three"})
+            if url.endswith("/draft/get"):
+                return response({"news_item": [{"content": saved[0]}]})
+            self.fail("Unexpected upload or API call")
+
+        self.post.side_effect = api
+        with patch("media.download", side_effect=clips) as fetch:
+            result = self.run_cli("--push", "--cover-id", "new-article-cover")
+        self.assertEqual(fetch.call_count, 3)
+        self.assertTrue(all(c.args[0].startswith("https://mpvideo.qpic.cn/") for c in fetch.call_args_list))
+        self.assertEqual(posters, sizes)
+        self.assertEqual(result["draft_media_id"], "saved-three")
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["videos_uploaded"], 0)
+        self.assertEqual(result["videos_reused"], 3)
+        self.assertEqual(result["videos_embedded"], 3)
+        self.assertEqual(result["videos_verified"], 3)
+        self.assertEqual(result["mobile_playback"], "pending")
+        self.assertNotIn("temporary", saved[0])
+        self.assertNotIn("example.org", saved[0])
+        self.assertNotIn("wxasset-", saved[0])
+        doc = BeautifulSoup(saved[0], "html.parser")
+        self.assertEqual(len(doc.select("iframe.video_iframe.rich_pages")), 3)
+        for i, frame in enumerate(doc.select("iframe")):
+            self.assertEqual(frame.find_previous("p").text, f"段落{i}")
+            self.assertEqual(frame["data-mpvid"], f"apiv_old{i}")
+            self.assertEqual(frame["data-vidtype"], "2")
+            self.assertEqual(frame["data-cover"], f"https://mmbiz.qpic.cn/{i+1}?a=1&b=2")
+            self.assertAlmostEqual(float(frame["data-ratio"]), sizes[i][0] / sizes[i][1])
+
+    def test_duplicate_slots_and_wrong_id(self):
+        os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
+        self.file.write_text('<h1>test</h1>' + '<video data-media-id="old"></video>' * 2)
+        self.post.side_effect = map(response, [
+            {"access_token": "test-only"},
+            {"vid": "apiv_old", "cover_url": "https://mmbiz.qpic.cn/1", "width": 360, "height": 640},
+            {"media_id": "draft"}, {"news_item": [{"content": "".join(
+                f'<iframe class="video_iframe" data-mpvid="apiv_old" src="https://mp.weixin.qq.com/mp/readtemplate?t=pages/video_player_tmpl&amp;action=mpvideo&amp;vid={vid}"></iframe>'
+                for vid in ("apiv_old", "wrong"))}]},
+        ])
+        result = self.run_cli("--push", "--cover-id", "cover")
+        self.assertEqual(result["status"], "needs_review")
+        self.assertEqual(result["videos_reused"], 1)
+        self.assertEqual(result["videos_embedded"], 2)
+        self.assertEqual(result["videos_verified"], 1)
+        self.assertEqual(self.post.call_count, 4)
+
+    def test_local_video_with_existing_id_and_preview(self):
+        os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
+        self.make_video("180x320")
+        self.file.write_text('<h1>T</h1><video src="demo.mp4" data-media-id="reuse"></video>')
+        preview = self.dir / "preview.html"
+        self.run_cli("--preview", str(preview))
+        self.assertIn("data:video/mp4;base64,", preview.read_text("utf8"))
+        self.post.assert_not_called()
+        self.post.side_effect = map(response, [
+            {"access_token": "test-only"}, {"vid": "apiv_local"},
+            {"url": "https://mmbiz.qpic.cn/poster"}, {"media_id": "draft"},
+            {"news_item": [{"content": "<p>filtered</p>"}]},
+        ])
+        result = self.run_cli("--push", "--cover-id", "cover")
+        self.assertEqual(result["videos"][0]["height"], 320)
+        self.assertEqual(result["videos_uploaded"], 0)
+        self.assertEqual(result["videos_verified"], 0)
+        self.assertFalse(any(c.args[0].endswith("add_material") for c in self.post.call_args_list))
+
+    def test_missing_or_untrusted_material_source_stops_before_draft(self):
+        os.environ.update(WECHAT_APPID="test-id", WECHAT_APPSECRET="test-only")
+        self.file.write_text('<h1>T</h1><video data-media-id="old"></video>')
+        for url in ("", "https://mpvideo.qpic.cn.example.org/clip.mp4"):
+            self.post.reset_mock()
+            self.post.side_effect = map(response, [
+                {"access_token": "test-only"}, {"vid": "apiv_old", "down_url": url}])
+            with self.assertRaisesRegex(ValueError, "本地 MP4.*old"):
+                self.run_cli("--push", "--cover-id", "cover")
+            self.assertEqual(self.post.call_count, 2)
