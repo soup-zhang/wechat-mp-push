@@ -56,7 +56,7 @@ def parse_args(argv):
 def prepare_video(asset, client, warnings):
     info = client.video(asset)
     media_id = info["media_id"]
-    print(f"视频素材已就绪，media_id = {media_id}", file=sys.stderr)
+    print(f"已获取视频素材信息，media_id = {media_id}", file=sys.stderr)
     size = asset.size
     if not size and all(str(info.get(k, "")).isdigit() for k in ("width", "height")):
         w, h = int(info["width"]), int(info["height"])
@@ -143,13 +143,16 @@ def main(argv=None):
         print(json.dumps({"status": "微信凭证验证通过，未上传素材或创建草稿"}, ensure_ascii=False))
         return
     article = Article(args)
+    if article.video_slots:
+        article.warnings.add(
+            "API 上传的视频不能直接用于正文播放。回读只检查播放器标签和 ID。"
+            "请在公众号后台手动上传视频，待「已通过」后在草稿编辑器中插入，再用手机微信试播。"
+        )
     info = {"title": article.fields["title"]}
     if args.push:
         info.update(push(article, WeChat(*credentials(args.env_file))))
     else:
         count = sum(a.ext == "mp4" for a in article.assets.values())
-        if count:
-            article.warnings.add("本地预检无法验证微信播放器，推送后请检查回读结果并在手机微信中试播")
         status = "预览已生成，未推送" if args.preview else "本地检查通过，未推送"
         info.update(status=status, images=len(article.assets) - count, videos=count)
         if args.preview:

@@ -2,6 +2,8 @@
 
 将本地 Agent 写好的 HTML 或 Markdown 文章保存到微信公众号草稿箱。自动内联 CSS、上传图片和 MP4、设置封面，并回读草稿检查链接。**只创建草稿，不发布、不群发。**
 
+> **正文中要播放视频，请在公众号后台上传并插入。** 实测 API 上传的视频在素材库显示「上传完成」，可用于自定义菜单、自动回复等场景，但无法直接插入图文正文播放。即使草稿回读显示 `videos_verified` 全部通过，也只表示播放器标签和 ID 仍在。
+
 > 用 wechat-mp-push 把当前目录的「文章.html」推到公众号草稿箱，封面用「封面.png」，保留原排版。
 
 ## 1. 试跑示例，无需密钥
@@ -100,9 +102,15 @@ uv run scripts/push.py "文章.html" --cover "封面.png" --push
 | 视频 | MP4 最大 10 MB，支持 video 和嵌套 source。复用已有素材可写 `<video data-media-id="已有素材ID"></video>` |
 | 其他目录与网络 | 默认只读取文章目录内的引用。共享素材用 `--asset-root` 指定最小公共目录。公网 HTTPS 直链需加 `--allow-remote`，预检也会下载，不跟随跳转，不加载远程样式表 |
 
-### 嵌入视频和复用已有素材
+### 如何在正文中插入可播放的视频
 
-在正文需要播放的位置写 `<video>`。每个标签对应一个播放器，多个视频按原文顺序插入。输入文件里的 iframe 会被清除。脚本在清洗完成后用微信返回的 `vid` 生成微信播放器。
+1. 保留原稿，在推送副本中用文字标记视频位置，例如「此处插入视频：操作演示」。这样推送时可以跳过 API 视频上传。
+2. 登录[微信公众平台](https://mp.weixin.qq.com/)，在后台手动上传原视频，等待状态显示 **已通过**。已有「已通过」的视频可直接选用。
+3. 打开草稿，在对应位置使用编辑器的「视频」功能插入已通过的视频，删除标记，再发送预览到手机微信逐个试播。
+
+### API 视频素材上传与播放器标签测试
+
+保留 `<video>` 标签时，脚本会上传或复用视频素材，按原文顺序用微信返回的 `vid` 生成播放器标签。此流程可用于素材管理和检查草稿中的标签。复用 API 素材 ID 不会改变素材的适用场景。
 
 ```html
 <video src="横屏演示.mp4" title="新视频"></video>
@@ -115,7 +123,7 @@ uv run scripts/push.py "文章.html" --cover "封面.png" --push
 - **安装**　`uv run` 会自动安装抽帧依赖。使用旧版虚拟环境的用户请重新执行 `python -m pip install -r requirements.txt`。
 - **接口限制**　微信[获取永久素材文档](https://developers.weixin.qq.com/doc/service/api/material/permanent/api_getmaterial.html)将 `down_url` 定义为下载地址。脚本不会将它插入正文。官方文档未保证返回 `vid` 或保留播放器。缺少有效 `vid` 时停止创建草稿，并提示已取得的素材 ID。
 
-### 如何判断视频是否可用
+### 如何读懂视频检查结果
 
 1. 核对 `videos_uploaded`（新上传）和 `videos_reused`（复用）。同一个素材多次出现只处理一次。复用三个已有视频时预期为 0 和 3。
 2. 比较 `videos_embedded`（正文插入次数）和 `videos_verified`（通过 [draft/get](https://developers.weixin.qq.com/doc/service/api/draftbox/draftmanage/api_getdraft.html) 回读匹配的播放器次数）。`status=needs_review` 表示素材、播放器或顺序有变化，`unverified` 表示回读失败。请按 `draft_media_id` 检查已有草稿。

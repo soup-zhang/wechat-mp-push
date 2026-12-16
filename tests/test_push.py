@@ -356,6 +356,7 @@ class TestPush(unittest.TestCase):
         self.assertEqual(result["videos_embedded"], 3)
         self.assertEqual(result["videos_verified"], 3)
         self.assertEqual(result["mobile_playback"], "pending")
+        self.assertTrue(any("已通过" in w and "正文播放" in w for w in result["warnings"]))
         self.assertNotIn("temporary", saved[0])
         self.assertNotIn("example.org", saved[0])
         self.assertNotIn("wxasset-", saved[0])
@@ -390,7 +391,8 @@ class TestPush(unittest.TestCase):
         self.make_video("180x320")
         self.file.write_text('<h1>T</h1><video src="demo.mp4" data-media-id="reuse"></video>')
         preview = self.dir / "preview.html"
-        self.run_cli("--preview", str(preview))
+        result = self.run_cli("--preview", str(preview))
+        self.assertTrue(any("公众号后台" in w for w in result["warnings"]))
         self.assertIn("data:video/mp4;base64,", preview.read_text("utf8"))
         self.post.assert_not_called()
         self.post.side_effect = map(response, [
